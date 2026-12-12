@@ -23,8 +23,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS users (
   pin_hash   TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )`);
-const insertUser = db.prepare('INSERT INTO users (username, pin_hash) VALUES (?, ?)');
-const findUser = db.prepare('SELECT username, pin_hash FROM users WHERE username = ?');
+const insertUser = (username, hash) =>
+  db.prepare('INSERT INTO users (username, pin_hash) VALUES (?, ?)').run(username, hash);
+const findUser = (username) =>
+  db.prepare('SELECT username, pin_hash FROM users WHERE username = ?').get(username);
 
 // ---------- Volatile layer: RAM only ----------
 const activeUsers = new Map();   // username(lowercase) -> socket.id
@@ -68,10 +70,10 @@ app.post('/register', async (req, res) => {
     return res.status(400).json({ error: 'Username must be 3-20 letters, numbers or underscore.' });
   if (typeof pin !== 'string' || !PIN_RE.test(pin))
     return res.status(400).json({ error: 'PIN/password must be at least 4 characters.' });
-  if (findUser.get(username)) return res.status(409).json({ error: 'Username already taken.' });
+  if (findUser(username)) return res.status(409).json({ error: 'Username already taken.' });
   const hash = await bcrypt.hash(pin, 10);
   try {
-    insertUser.run(username, hash);
+    insertUser(username, hash);
   } catch {
     return res.status(409).json({ error: 'Username already taken.' });
   }
@@ -84,7 +86,7 @@ app.post('/login', async (req, res) => {
     return res.status(400).json({ error: 'Missing credentials.' });
   const key = `${req.ip}|${username.toLowerCase()}`;
   if (limited(key)) return res.status(429).json({ error: 'Too many attempts. Try again in 10 minutes.' });
-  const row = findUser.get(username);
+  const row = findUser(username);
   const ok = row && (await bcrypt.compare(pin, row.pin_hash));
   if (!ok) {
     fail(key);
@@ -100,7 +102,7 @@ const io = new Server(server, { maxHttpBufferSize: 16 * 1024 });
 io.use((socket, next) => {
   try {
     const { u } = jwt.verify(socket.handshake.auth && socket.handshake.auth.token, JWT_SECRET);
-    const row = findUser.get(u);
+    const row = findUser(u);
     if (!row) return next(new Error('unauthorized'));
     socket.data.username = row.username;
     socket.data.key = row.username.toLowerCase();

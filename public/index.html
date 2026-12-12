@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ephemeral Chat</title>
+<style>
+  :root {
+    --bg:#0f1115; --panel:#181b22; --line:#262b36; --text:#e8eaf0; --muted:#8b93a7;
+    --accent:#6ee7b7; --accent-ink:#06281c; --me:#1f6f55; --them:#232837; --danger:#f87171;
+  }
+  * { box-sizing:border-box; }
+  html,body { height:100%; margin:0; }
+  body { background:var(--bg); color:var(--text); font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  .view { display:none; height:100%; }
+  .view.active { display:flex; }
+  .center { align-items:center; justify-content:center; padding:16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:28px; width:100%; max-width:380px; }
+  h1 { margin:0 0 4px; font-size:22px; }
+  .sub { color:var(--muted); margin:0 0 20px; font-size:13px; }
+  input { width:100%; padding:11px 12px; margin-bottom:10px; background:var(--bg); color:var(--text);
+          border:1px solid var(--line); border-radius:9px; font:inherit; outline:none; }
+  input:focus { border-color:var(--accent); }
+  button { cursor:pointer; border:0; border-radius:9px; padding:11px 14px; font:inherit; font-weight:600;
+           background:var(--accent); color:var(--accent-ink); }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
+  button.danger { background:var(--danger); color:#2a0707; }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:8px; }
+  .row > * { flex:1; }
+  .tabs { display:flex; gap:6px; margin-bottom:16px; }
+  .tabs button { flex:1; background:transparent; color:var(--muted); border:1px solid var(--line); }
+  .tabs button.on { background:var(--bg); color:var(--text); border-color:var(--accent); }
+  .err { color:var(--danger); min-height:20px; font-size:13px; margin:2px 0 8px; }
+  .note { color:var(--muted); font-size:12px; margin-top:14px; }
+
+  /* lobby + chat */
+  .app { flex-direction:column; width:100%; max-width:720px; margin:0 auto; }
+  header { display:flex; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid var(--line); }
+  header .who { font-weight:700; }
+  header .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--accent); margin-right:8px; }
+  .lobby-body { padding:20px 16px; display:flex; flex-direction:column; gap:18px; overflow:auto; }
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .box h2 { margin:0 0 10px; font-size:14px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  .req { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 0; border-top:1px solid var(--line); }
+  .req:first-of-type { border-top:0; }
+  .req .btns { display:flex; gap:6px; }
+  .req button { padding:7px 12px; }
+  .status { color:var(--muted); font-size:13px; min-height:18px; margin-top:8px; }
+
+  #messages { flex:1; overflow:auto; padding:16px; display:flex; flex-direction:column; gap:8px; }
+  .msg { max-width:78%; padding:9px 13px; border-radius:14px; word-wrap:break-word; white-space:pre-wrap; }
+  .msg.me { align-self:flex-end; background:var(--me); border-bottom-right-radius:4px; }
+  .msg.them { align-self:flex-start; background:var(--them); border-bottom-left-radius:4px; }
+  .sys { align-self:center; color:var(--muted); font-size:12px; }
+  #typing { height:18px; padding:0 16px; color:var(--muted); font-size:12px; }
+  .pqc-badge { font-size:11px; color:var(--accent); background:rgba(110,231,183,.1); border:1px solid rgba(110,231,183,.25); padding:3px 8px; border-radius:999px; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+  .pqc-badge.pending { color:var(--muted); background:transparent; border-color:var(--line); }
+  .composer { display:flex; gap:8px; padding:12px 16px; border-top:1px solid var(--line); }
+  .composer input { margin:0; }
+  .composer button { flex:0 0 auto; }
+</style>
+</head>
+<body>
+
+<!-- AUTH -->
+<section id="auth" class="view active center">
+  <div class="card">
+    <h1>Ephemeral Chat</h1>
+    <p class="sub">1-to-1 chat. Nothing is ever saved.</p>
+    <div class="tabs">
+      <button id="tabLogin" class="on" type="button">Log in</button>
+      <button id="tabReg" type="button">Claim a username</button>
+    </div>
+    <form id="authForm">
+      <input id="u" placeholder="username" autocomplete="username" maxlength="20" required>
+      <input id="p" type="password" placeholder="PIN or password (4+ chars)" autocomplete="current-password" required>
+      <div class="err" id="authErr"></div>
+      <button id="authBtn" style="width:100%">Log in</button>
+    </form>
+    <p class="note">Only your username and a hashed PIN are stored, so nobody else can impersonate you. Messages exist only in server memory while you chat.</p>
+  </div>
+</section>
+
+<!-- LOBBY -->
+<section id="lobby" class="view">
+  <div class="app">
+    <header>
+      <div class="who"><span class="dot"></span><span id="meName"></span></div>
+      <button class="ghost" id="logout">Log out</button>
+    </header>
+    <div class="lobby-body">
+      <div class="box">
+        <h2>Start a chat</h2>
+        <div class="row">
+          <input id="target" placeholder="@username" style="margin:0" maxlength="21">
+          <button id="connectBtn" style="flex:0 0 auto">Connect</button>
+        </div>
+        <div class="status" id="lobbyStatus"></div>
+      </div>
+      <div class="box">
+        <h2>Incoming requests</h2>
+        <div id="requests"><div class="status">No requests.</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- CHAT -->
+<section id="chat" class="view">
+  <div class="app">
+    <header>
+      <div class="who"><span class="dot"></span>@<span id="peerName"></span></div>
+      <span id="pqcBadge" class="pqc-badge pending">PQC Handshake…</span>
+      <button class="danger" id="endBtn">End chat</button>
+    </header>
+    <div id="messages"></div>
+    <div id="typing"></div>
+    <form class="composer" id="composer">
+      <input id="msg" placeholder="Type a message" autocomplete="off" maxlength="2000" disabled>
+      <button id="sendBtn" disabled>Send</button>
+    </form>
+  </div>
+</section>
+
+<script type="importmap">
+{
+  "imports": {
+    "@noble/post-quantum/": "/vendor/@noble/post-quantum/",
+    "@noble/curves/": "/vendor/@noble/curves/",
+    "@noble/hashes/": "/vendor/@noble/hashes/"
+  }
+}
+</script>
+<script src="/socket.io/socket.io.js"></script>
+<script type="module">
+import { PqcSession } from '/pqc.js';
+
+const $ = (id) => document.getElementById(id);
+const show = (id) => { document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === id)); };
+let mode = 'login', socket = null, myName = '', peer = '', pqc = null;
+
+// ----- auth -----
+$('tabLogin').onclick = () => setMode('login');
+$('tabReg').onclick = () => setMode('register');
+function setMode(m) {
+  mode = m;
+  $('tabLogin').classList.toggle('on', m === 'login');
+  $('tabReg').classList.toggle('on', m === 'register');
+  $('authBtn').textContent = m === 'login' ? 'Log in' : 'Claim username';
+  $('p').autocomplete = m === 'login' ? 'current-password' : 'new-password';
+  $('authErr').textContent = '';
+}
+$('authForm').onsubmit = async (e) => {
+  e.preventDefault();
+  $('authBtn').disabled = true; $('authErr').textContent = '';
+  try {
+    const r = await fetch('/' + mode, { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ username: $('u').value.trim(), pin: $('p').value }) });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || 'Something went wrong.');
+    $('p').value = '';
+    connect(data.token);
+  } catch (err) { $('authErr').textContent = err.message; }
+  $('authBtn').disabled = false;
+};
+
+// ----- socket -----
+function connect(token) {
+  socket = io({ auth: { token }, reconnection: false });
+  socket.on('connect_error', () => { $('authErr').textContent = 'Could not connect. Try logging in again.'; show('auth'); });
+  socket.on('ready', ({ username }) => { myName = username; $('meName').textContent = '@' + username; resetLobby(); show('lobby'); });
+  socket.on('kicked', (d) => { alert(d.reason); });
+  socket.on('disconnect', () => { wipePqc(); if (socket) { socket = null; show('auth'); $('authErr').textContent = 'Disconnected.'; } });
+
+  socket.on('incoming_request', ({ from }) => addRequest(from));
+  socket.on('request_rejected', ({ by }) => { $('lobbyStatus').textContent = '@' + by + ' declined your request.'; $('connectBtn').disabled = false; });
+  socket.on('request_accepted', ({ by, roomId }) => startChat(by, roomId, 'initiator'));
+  socket.on('chat_started', ({ peer: p, roomId }) => startChat(p, roomId, 'responder'));
+  socket.on('pqc_pubkey', async ({ pk }) => {
+    if (!pqc) return;
+    try {
+      const ct = await pqc.encapsulate(pk);
+      socket.emit('pqc_kem_ct', { ct });
+      onPqcReady();
+    } catch (err) {
+      sys('PQC handshake failed: ' + err.message);
+    }
+  });
+  socket.on('pqc_kem_ct', async ({ ct }) => {
+    if (!pqc) return;
+    try {
+      await pqc.decapsulate(ct);
+      onPqcReady();
+    } catch (err) {
+      sys('PQC handshake failed: ' + err.message);
+    }
+  });
+  socket.on('message', async (payload) => {
+    if (!pqc || !pqc.ready) return;
+    try {
+      const text = await pqc.decrypt(payload.from, payload);
+      addMsg(text, 'them');
+      $('typing').textContent = '';
+    } catch {
+      sys('Warning: failed to decrypt incoming message.');
+    }
+  });
+  socket.on('typing', (t) => { $('typing').textContent = t ? '@' + peer + ' is typing…' : ''; });
+  socket.on('room_destroyed', ({ reason }) => {
+    wipePqc();
+    $('messages').innerHTML = ''; // wipe messages from the DOM
+    resetLobby();
+    $('lobbyStatus').textContent = reason === 'ended' ? 'Chat ended. Everything was erased.' : 'The other user left. Chat erased.';
+    show('lobby');
+  });
+}
+
+// ----- lobby -----
+function resetLobby() {
+  $('requests').innerHTML = '<div class="status">No requests.</div>';
+  $('lobbyStatus').textContent = '';
+  $('connectBtn').disabled = false;
+  $('target').value = '';
+}
+$('connectBtn').onclick = () => {
+  const t = $('target').value.trim();
+  if (!t) return;
+  $('connectBtn').disabled = true;
+  socket.emit('send_request', t, (res) => {
+    if (res && res.error) { $('lobbyStatus').textContent = res.error; $('connectBtn').disabled = false; }
+    else $('lobbyStatus').textContent = 'Request sent to @' + t.replace(/^@/, '') + '. Waiting for them to accept…';
+  });
+};
+$('target').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('connectBtn').click(); });
+
+function addRequest(from) {
+  const box = $('requests');
+  if (box.querySelector('.status')) box.innerHTML = '';
+  if (box.querySelector(`[data-from="${CSS.escape(from)}"]`)) return;
+  const row = document.createElement('div');
+  row.className = 'req'; row.dataset.from = from;
+  const name = document.createElement('div'); name.textContent = '@' + from + ' wants to chat';
+  const btns = document.createElement('div'); btns.className = 'btns';
+  const ok = document.createElement('button'); ok.textContent = 'Accept';
+  const no = document.createElement('button'); no.textContent = 'Reject'; no.className = 'ghost';
+  ok.onclick = () => socket.emit('accept_request', from, (res) => {
+    if (res && res.error) { row.remove(); $('lobbyStatus').textContent = res.error; }
+  });
+  no.onclick = () => { socket.emit('reject_request', from); row.remove(); if (!box.children.length) resetRequests(); };
+  btns.append(ok, no); row.append(name, btns); box.append(row);
+}
+function resetRequests() { $('requests').innerHTML = '<div class="status">No requests.</div>'; }
+
+// ----- chat -----
+function wipePqc() {
+  if (pqc) { pqc.destroy(); pqc = null; }
+  $('msg').disabled = true;
+  $('sendBtn').disabled = true;
+}
+function startChat(p, roomId, role) {
+  wipePqc();
+  peer = p; $('peerName').textContent = p; $('messages').innerHTML = ''; $('typing').textContent = '';
+  $('pqcBadge').textContent = 'PQC Handshake…';
+  $('pqcBadge').classList.add('pending');
+  pqc = new PqcSession(roomId, myName);
+  sys('Establishing post-quantum encrypted channel (ML-KEM-768 + X25519)…');
+  show('chat');
+  if (role === 'responder') {
+    const pk = pqc.generateKeypair();
+    socket.emit('pqc_pubkey', { pk });
+  }
+}
+function onPqcReady() {
+  $('pqcBadge').textContent = 'PQC E2EE · ' + pqc.fingerprint;
+  $('pqcBadge').classList.remove('pending');
+  sys('End-to-end encrypted (ML-KEM-768 + X25519 · AES-256-GCM). Safety code: ' + pqc.fingerprint);
+  $('msg').disabled = false;
+  $('sendBtn').disabled = false;
+  $('msg').focus();
+}
+function sys(t) { const d = document.createElement('div'); d.className = 'sys'; d.textContent = t; $('messages').append(d); }
+function addMsg(text, who) {
+  const d = document.createElement('div'); d.className = 'msg ' + who; d.textContent = text;
+  const box = $('messages'); box.append(d); box.scrollTop = box.scrollHeight;
+}
+let typingTimer;
+$('msg').addEventListener('input', () => {
+  socket.emit('typing', true); clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => socket.emit('typing', false), 1200);
+});
+$('composer').onsubmit = async (e) => {
+  e.preventDefault();
+  if (!pqc || !pqc.ready) return;
+  const text = $('msg').value;
+  if (!text.trim()) return;
+  $('msg').value = '';
+  try {
+    const payload = await pqc.encrypt(text);
+    socket.emit('send_message', payload, (res) => { if (res && res.error) sys(res.error); });
+    addMsg(text, 'me');
+    socket.emit('typing', false);
+  } catch (err) {
+    sys('Encryption failed: ' + err.message);
+  }
+};
+$('endBtn').onclick = () => socket.emit('end_chat');
+$('logout').onclick = () => { wipePqc(); const s = socket; socket = null; s.disconnect(); show('auth'); $('authErr').textContent = ''; };
+</script>
+</body>
+</html>
